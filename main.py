@@ -26,13 +26,6 @@ class UserCreate(BaseModel):
     username: str
     password: str
 
-
-def get_current_user(token: str = Depends(oauth2_scheme)):
-    username = verify_token(token)
-    if username is None:
-        raise HTTPException(status_code=401, detail="Invalid token")
-    return username
-
 def get_db():
     db = SessionLocal()
     try:
@@ -40,13 +33,22 @@ def get_db():
     finally:
         db.close()
 
+def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    username = verify_token(token)
+    if username is None:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    user = db.query(models.User).filter(models.User.username == username).first()
+    if user is None:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
+
 @app.get("/notes")
-def get_notes(db: Session = Depends(get_db), current_user: str = Depends(get_current_user)):
-    return db.query(models.Note).all()
+def get_notes(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    return db.query(models.Note).filter(models.Note.owner_id == current_user.id).all()
 
 @app.post("/notes")
-def create_note(note: NoteCreate, db: Session = Depends(get_db), current_user: str = Depends(get_current_user)):
-    db_note = models.Note(body=note.body)
+def create_note(note: NoteCreate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    db_note = models.Note(body=note.body, owner_id=current_user.id)
     db.add(db_note)
     db.commit()
     db.refresh(db_note)
@@ -54,17 +56,17 @@ def create_note(note: NoteCreate, db: Session = Depends(get_db), current_user: s
 
 
 @app.delete("/notes/{note_id}")
-def delete_note(note_id: int, db: Session = Depends(get_db), current_user: str = Depends(get_current_user)):
-    db_note = db.query(models.Note).filter(models.Note.id == note_id).first()
+def delete_note(note_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    db_note = db.query(models.Note).filter(models.Note.id == note_id, models.Note.owner_id == current_user.id).first()
     if db_note is None:
-        return {"error": "Note not found"}
+        raise HTTPException(status_code=404, detail="Note not found")
     db.delete(db_note)
     db.commit()
     return {"message": "Note deleted successfully"}
 
 @app.post("/notes/{note_id}/optimize")
-def optimize_note(note_id: int, db: Session = Depends(get_db), current_user: str = Depends(get_current_user)):
-    db_note = db.query(models.Note).filter(models.Note.id == note_id).first()
+def optimize_note(note_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    db_note = db.query(models.Note).filter(models.Note.id == note_id, models.Note.owner_id == current_user.id).first()
     if db_note is None:
         raise HTTPException(status_code=404, detail="Note not found")
     
